@@ -1,0 +1,276 @@
+Nice — I dug into the GlobaLeaks repo and docs, and prepared a deep review plus a comprehensive, ready-to-hand prompt/spec you can give to a dev team (or feed into an AI codegen tool) to re-implement / port the project to Node.js (backend) + React (frontend + admin panel). I include architecture, security & privacy requirements (critical for a whistleblowing app), DB mapping, API contract examples, deployment, testing, and deliverables.
+
+⸻
+
+Quick repo summary (what I confirmed)
+	•	Project: GlobaLeaks — an open-source whistleblowing platform.  ￼
+	•	Repository structure includes backend, client (frontend), documentation (contains documentation/data/database.pdf), docker, debian, etc. (so it’s a full product: server, UI, packaging).  ￼
+	•	Docs & design principles (security, anonymity, accessibility, i18n) are available at the official documentation site — docs include setup, backup, upgrade and developer environment guidance.  ￼
+	•	Tech currently used (important to note before porting): the upstream GlobaLeaks stack provides a Python backend (Python 3.x) and a frontend in TypeScript (Angular) — so a Node+React port will be a language + framework rewrite.  ￼
+	•	The project emphasises security and has been subject to security audits/penetration tests (reports & audits available). That history should inform threat modeling and QA for any rewrite.  ￼
+
+Note / limitation: GitHub’s web preview returned some pages slowly so I used the README, top-level listing and the repo docs (including the database.pdf) to create the review. If you want, I can fetch specific files (for example backend/*, client/*, or the complete database schema) and produce a line-by-line mapping — say which endpoints & DB columns map to new models.
+
+⸻
+
+High-level review / risks & design constraints (important)
+	1.	Security & privacy are primary — the system is designed to protect anonymity, minimize metadata, support Tor, PGP encryption, etc. Any port must preserve these guarantees (or make trade-offs explicit).  ￼
+	2.	License — original code is under AGPLv3 with extra terms. Rewriting or distributing a derived implementation has licensing implications (you must follow AGPLv3 terms if you ship or host a modified or derived work). Keep license compliance in your plan.  ￼
+	3.	Operational profile — deployments frequently use Debian packages, Docker images and support upgrades/backups. The new implementation should provide similar packaging & operational docs.  ￼
+
+⸻
+
+The comprehensive prompt / spec — Port GlobaLeaks to Node.js + React
+
+Below is a single, actionable prompt/spec you can hand to a dev team (or paste to a task in your tracker). It contains functional requirements, non-functional requirements, API examples, DB mapping, security rules, deployment, testing and acceptance criteria.
+
+⸻
+
+Project title
+
+GlobaLeaks (Node + React) — secure whistleblowing platform (rewrite / port)
+
+Goal
+
+Re-implement the GlobaLeaks feature set (secure anonymous reporting, recipient workflows, attachments, admin panel, audit/logging, i18n) using Node.js (TypeScript) for the backend and React (TypeScript) for the frontend & admin UI. Preserve security, privacy and operational features of upstream GlobaLeaks and match functional parity before feature enhancements.
+
+⸻
+
+Important constraints you must follow
+	•	Preserve or exceed the security & anonymity guarantees in the upstream project (Tor support, careful metadata handling, PGP support, secure storage). See upstream docs and audits for required guarantees.  ￼
+	•	License: maintain compatibility with AGPLv3 (consult legal if you plan closed-source distribution).  ￼
+	•	Internationalization & accessibility must be first-class (translate strings, RTL support, WCAG levels).
+
+⸻
+
+Suggested tech stack (recommended)
+	•	Backend: Node.js + TypeScript. Framework: NestJS (strong modularity, DI, decorators) or Express + TypeScript if team prefers light-weight.
+	•	ORM / DB: PostgreSQL (existing system uses relational DB). ORM: Prisma (modern TypeScript DX) or TypeORM. Use JSONB for flexible metadata.
+	•	File storage: S3-compatible (AWS S3 / DigitalOcean Spaces) with envelope encryption.
+	•	PGP / crypto: Use openpgp.js server-side and/or let the frontend perform PGP on client-side for end-to-end encryption. Consider server-side HSM/KMS for key wrapping.
+	•	Frontend: React + TypeScript + React Router + Vite or Next.js (for SSR if SEO/help pages required). Admin panel UI: MUI / Ant Design / Tailwind + Headless UI.
+	•	Admin UI: React (same codebase or monorepo) with roles & RBAC.
+	•	DevOps: Docker, Docker Compose, Helm charts (Kubernetes), GitHub Actions for CI, automatic builds & security scanning. Provide Debian packaging if required by stakeholders.
+	•	Testing: Jest + Supertest (backend), React Testing Library + Cypress (E2E). Security & fuzz testing in CI.
+	•	Monitoring: Prometheus / Grafana, Sentry for errors (careful about leaks), and robust audit logging.
+
+⸻
+
+Functional modules (features to implement)
+	1.	Public reporter flow (anonymous)
+	•	Report creation (text + attachments). Allow optional encryption by recipient PGP keys (client-side if possible).
+	•	Generate ephemeral retrieval token for reporter (if reporter wants follow-up). Token should be short-lived and never linkable to IP.
+	•	File upload via presigned URLs (server returns signed S3 URL or server-side streaming with real-time EXIF stripping). Strip file metadata (EXIF) before store.
+	•	CAPTCHA / rate-limiting and Tor-friendly anti-abuse (avoid blocking Tor users).
+	2.	Recipient workflows
+	•	Recipients (roles) can receive, read, reply to reports. Replies should support encryption (PGP) for reporter.
+	•	Assignment, tagging, state transitions (new / in-review / closed / archived).
+	3.	Admin panel
+	•	Manage recipients, groups, templates, system settings, retention polices, import/export, users (admins), roles and permissions.
+	•	Search & filter across cases; advanced exports (CSV/JSON).
+	•	Audit logs (who acted on what and when); tamper-evident logs (append-only with integrity hashes).
+	4.	Security & keys
+	•	Key management for recipients: store recipient public keys; if server must encrypt data at rest, use envelope encryption with KMS or Vault. Never store private keys server-side unless explicit admin decision; if stored, keep them encrypted and access-controlled.
+	5.	Operational tools
+	•	Backup/restore, migrations, upgrade path, logging, metrics endpoints.
+	6.	Internationalization & accessibility
+	•	UI translations; accessible components; language selection.
+
+⸻
+
+Data model (core tables) — PostgreSQL example
+
+(High-level mapping. Use the upstream database.pdf to map exactly; below is a minimal secure model.)
+
+-- reports
+CREATE TABLE reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  status TEXT NOT NULL DEFAULT 'new', -- new, in_review, closed, archived
+  content_encrypted BYTEA NOT NULL,    -- PGP / AES ciphertext
+  content_meta JSONB,                  -- minimal metadata, tags
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,              -- configurable retention
+  reporter_token_hash TEXT,            -- hashed ephemeral token for retrieval
+  recipient_group_id UUID,             -- FK to recipient groups
+  metadata_minimal JSONB,              -- e.g. browser fingerprint info (avoid storing IP)
+  version integer DEFAULT 1
+);
+
+-- attachments
+CREATE TABLE attachments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_id UUID REFERENCES reports(id) ON DELETE CASCADE,
+  filename_encrypted TEXT NOT NULL,
+  storage_url TEXT NOT NULL,
+  encryption_meta JSONB, -- envelope encryption info
+  size bigint,
+  created_at timestamptz DEFAULT now()
+);
+
+-- admin users
+CREATE TABLE admins (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT,  -- bcrypt/argon2
+  role TEXT NOT NULL,
+  mfa_enabled boolean DEFAULT false,
+  created_at timestamptz DEFAULT now()
+);
+
+-- audit log (append-only)
+CREATE TABLE audit_logs (
+  id BIGSERIAL PRIMARY KEY,
+  actor_id UUID,         -- admin id or system
+  action TEXT NOT NULL,
+  resource_type TEXT,
+  resource_id UUID,
+  meta JSONB,
+  created_at timestamptz DEFAULT now()
+);
+
+Mapping note: Use the upstream database.pdf to map other tables (recipients, tokens, mail logs, rate-limits). If you want I will extract column-by-column mapping from database.pdf.
+
+(You should store any PII in encrypted form or avoid storing it at all where possible.)
+
+⸻
+
+Example API surface (REST) — core endpoints (use HTTPS always)
+
+Public (reporter)
+	•	POST /api/v1/reports
+Body: { "content": "<PGP or plain>", "recipients": ["rcpt_id"], "attachments": [ { "name": "...", "size": ... } ] }
+Response: { "report_id": "...", "reporter_token": "XXX" } (return ephemeral token once — only show it once)
+	•	POST /api/v1/uploads/presign → returns presigned S3 URL for upload (server validates size/type)
+	•	GET /api/v1/reports/:id/status?token=xxx → limited info for reporter (if token matches)
+
+Admin (authenticated + MFA)
+	•	POST /api/v1/admin/login
+	•	GET /api/v1/admin/reports → filtered list (roles & permissions apply)
+	•	GET /api/v1/admin/reports/:id → returns decrypted content for authorized admins
+	•	POST /api/v1/admin/reports/:id/respond → send encrypted reply / add case note
+	•	POST /api/v1/admin/attachments/:id/download → obtains access (audit logged)
+	•	POST /api/v1/admin/recipients (create recipient, attach public key)
+	•	GET /api/v1/admin/audit → audit log retrieval (admin only)
+	•	POST /api/v1/admin/settings/retention → set data retention rules
+
+Security extras:
+	•	All admin endpoints must require MFA and full audit logging.
+	•	Admin downloads of attachments must generate a one-time pre-signed link and be logged.
+
+⸻
+
+Encryption & privacy design (critical)
+	•	End-to-end option: Prefer client-side PGP encryption of report content and attachments to recipient public keys (reporter encrypts, server stores ciphertext). This preserves anonymity best. Provide a JS PGP client that can encrypt before upload. Use openpgp.js.
+	•	If server-side encryption needed: Use envelope encryption — per-file symmetric key, wrap with KMS or recipient public PGP key. Use AWS KMS / HashiCorp Vault as the root of trust.
+	•	Avoid storing IP addresses by default. If you must capture them for abuse mitigation, log only hashed or truncated IPs, and provide explicit admin settings and privacy policy.
+	•	Strip metadata from attachments (EXIF, PDF metadata) before storage (use exiftool/pdfbox server-side or strip in upload process).
+	•	Key management: maintain recipients’ public keys; private keys should be out of band and not held in plaintext on the server. For admin-managed private keys, store them encrypted and require MFA/unlock.
+	•	Transport: enforce strong TLS, HSTS, CSP, SRI, secure cookies. Prefer mutual TLS for admin endpoints if possible.
+
+⸻
+
+Admin panel UX & role model
+	•	Roles: superadmin, admin, recipient, auditor (read-only)
+	•	Dashboard: quick stats (new / in-progress / closed), case timeline, activity feed, system health.
+	•	Case view: show decrypted message, attachments, timeline of actions, assignment controls, tagging, export (with encryption).
+	•	Settings: retention policies, email config, PGP keys, allowed file types, Tor settings, IP/logging policy.
+	•	Accessibility: keyboard nav, proper headings, ARIA attributes.
+
+⸻
+
+Testing, QA & security verification
+	•	Unit tests (≥ coverage threshold), integration and E2E tests (Cypress), plus CI gating.
+	•	Security tests: static analysis, dependency vulnerability scanning, SAST, DAST, and a pen-test before production. Use the upstream audits as baseline.  ￼
+	•	Privacy tests: verify attachments have metadata stripped; verify no IP or identifying metadata is leaked in headers or logs.
+
+⸻
+
+CI/CD / Packaging / Deployment
+	•	Provide Dockerfile(s) for backend & frontend and Kubernetes Helm charts (or Docker Compose for simple deployments). Provide Debian packaging scripts if required by stakeholders (upstream supports Debian).  ￼
+	•	CI: GitHub Actions that run lint/test/security scans, build images, push to registry.
+	•	Provide upgrade docs and safe migration scripts for DB changes (backups + migration path).
+
+⸻
+
+Data migration strategy (from original DB to new)
+	1.	Schema analysis: extract current schema (use documentation/data/database.pdf) and map columns to new schema. (I can extract this on request.)  ￼
+	2.	Export: create sanitized data export (no PII; or encrypted PII) — export schema + data snapshots.
+	3.	Transform: convert ciphertext fields/attachments mapping (if using a different encryption scheme, re-encrypt safely with new keys where required).
+	4.	Import & validation: import to staging and run integrity tests & acceptance tests.
+	5.	Cutover plan: freeze writes, final sync, switch DNS, monitor.
+
+⸻
+
+Deliverables (what to deliver to mark the task done)
+	•	Backend repo (TypeScript) with API, tests, and docs.
+	•	Frontend repo (React) for public reports + admin UI with i18n.
+	•	Database schema + migration scripts.
+	•	Docker images + Helm charts (or Debian packages) and docs for deployment.
+	•	Security & privacy design doc (key management, encryption).
+	•	Test suite (unit+integration+E2E) and CI pipeline.
+	•	Migration scripts + data mapping doc.
+	•	Operational docs: backup/restore, monitoring, upgrade, incident response.
+
+⸻
+
+Acceptance criteria / checklist (must pass)
+	•	Feature parity with upstream for core flows (create report, recipient read/respond, admin case handling).
+	•	Encryption model implemented and verified: reporter→recipient confidentiality preserved.
+	•	No unrecoverable PII leaks: attachments metadata stripped; IPs not stored or stored per policy.
+	•	Admin panel with RBAC + MFA + audit logs.
+	•	Automated tests pass in CI; security scans show no critical vulns.
+	•	Deployment tested on staging; rollback/recovery verified.
+
+⸻
+
+Example small code snippet (Node.js + Express receive report)
+
+// POST /api/v1/reports
+router.post('/reports', async (req, res) => {
+  // validate payload (content, recipients)
+  // optionally accept client-side PGP ciphertext
+  // store content_encrypted as-is; generate reporter_token (hashed)
+  // respond with report id and reporter token (show token only once)
+});
+
+(Use TypeScript types, strong validation with zod or class-validator in NestJS.)
+
+⸻
+
+Security checklist (must be enforced)
+	•	TLS 1.2+ (prefer 1.3), HSTS, CSP, SRI
+	•	No user-uploaded executable code execution on server
+	•	Strict file type & size validation + metadata stripping for uploads
+	•	Rate limiting & abuse detection (Tor-friendly)
+	•	Audit logging with append-only entries & integrity checks
+	•	Secrets in vault (KMS / Vault) — rotate keys periodically
+	•	Mandatory MFA for admin accounts
+	•	Regular security audits / pen-tests (before production)
+
+⸻
+
+Risks & recommended mitigations
+	•	Rewriting risk: the rewrite can introduce subtle security regressions. Mitigation: hold security reviews, replicate existing tests, and run pen-tests.  ￼
+	•	License risk: AGPLv3 requires careful licensing compliance if you distribute or host modifications. Consult counsel.  ￼
+
+⸻
+
+Next steps I can do for you (pick any, I’ll produce immediately)
+	•	Extract and convert the exact database.pdf schema into Prisma models / SQL create statements (I can parse it and produce a 1:1 mapping).  ￼
+	•	Produce full OpenAPI (Swagger) specification for the endpoints above.
+	•	Generate a starting repo scaffold (NestJS backend + Prisma + React admin skeleton).
+	•	Produce a migration plan script that maps current DB columns to new schema.
+
+⸻
+
+What I used & what I couldn’t fully fetch
+
+I reviewed the repo landing page and the documentation and located the database.pdf. I used those sources to base the review and spec. If you want a deeper file-by-file audit (like exact endpoint names and column names), I can pull the repo files (backend and client) and produce a line-by-line port plan. Sources used: GlobaLeaks repo & docs.  ￼
+
+⸻
+
+If you want, I’ll immediately:
+	•	parse the database.pdf and output Prisma models + migration SQL, or
+	•	scaffold the repo (Node.js + TypeScript + Prisma + Express/NestJS + React admin) with the above security defaults.
+
+Which of the two should I generate right now? (I can start producing the Prisma models or the scaffold — your call.)
