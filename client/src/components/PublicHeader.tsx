@@ -1,6 +1,7 @@
 import { Shield } from "lucide-react";
 import { ThemeToggle } from "./ThemeToggle";
 import { Button } from "@/components/ui/button";
+import { Link } from "wouter";
 import {
   Select,
   SelectContent,
@@ -37,14 +38,15 @@ export function PublicHeader() {
               </SelectContent>
             </Select>
             
-            <Button
-              variant="ghost"
-              size="sm"
-              data-testid="link-admin"
-              onClick={() => console.log('Navigate to admin')}
-            >
-              Admin Login
-            </Button>
+            <Link href="/admin/login">
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid="link-admin"
+              >
+                Admin Login
+              </Button>
+            </Link>
 
             <ThemeToggle />
           </div>
